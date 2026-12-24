@@ -102,6 +102,75 @@ jobs:
           echo "=== Verify SQLCipher support dependency ==="
           grep -n 'androidx.sqlite\|sqlcipher' app/build.gradle.kts
 
+      - name: Add live historical range panel
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("app/src/main/java/com/example/rocketai/MainActivity.kt")
+          source = path.read_text(encoding="utf-8")
+
+          field = "    private lateinit var predictionPanel: TextView\n"
+          if "private lateinit var predictionPanel" not in source:
+              anchor = "    private lateinit var status: TextView\n"
+              if anchor not in source:
+                  raise SystemExit("Could not locate MainActivity status field")
+              source = source.replace(anchor, anchor + field, 1)
+
+          ui_anchor = '        page.addView(button("Sequence + সময় + Walk-forward Analysis") { showAdvancedStats() })\n'
+          ui_add = ui_anchor + '''        predictionPanel = label("LIVE NEXT ROUND ANALYSIS\\nডেটা প্রস্তুত হচ্ছে...", 15, 0xFFB7C0C8.toInt())
+          predictionPanel.setPadding(18, 18, 18, 18)
+          predictionPanel.setBackgroundColor(0xFF17221E.toInt())
+          page.addView(predictionPanel)
+'''
+          if "LIVE NEXT ROUND ANALYSIS" not in source:
+              if ui_anchor not in source:
+                  raise SystemExit("Could not locate analysis buttons for prediction panel")
+              source = source.replace(ui_anchor, ui_add, 1)
+
+          method = r'''
+              private fun refreshPrediction() {
+                  if (!::predictionPanel.isInitialized || !::db.isInitialized) return
+                  val records = try { db.all(10000) } catch (_: Exception) { emptyList() }
+                  val values = records.map { it.multiplier }.filter { it.isFinite() && it >= 1.0 }
+                  if (values.size < 30) {
+                      predictionPanel.text = "LIVE NEXT ROUND ANALYSIS\\nএখনো পর্যাপ্ত ডেটা নেই: ${values.size}/30 রাউন্ড\\nকমপক্ষে ৩০টি বাস্তব রাউন্ড যোগ হলে ঐতিহাসিক রেঞ্জ দেখানো হবে।"
+                      return
+                  }
+                  val recent = values.takeLast(500).sorted()
+                  fun quantile(q: Double): Double {
+                      val index = ((recent.size - 1) * q).toInt().coerceIn(0, recent.lastIndex)
+                      return recent[index]
+                  }
+                  val low = values.count { it < 2.0 }
+                  val medium = values.count { it >= 2.0 && it < 5.0 }
+                  val high = values.count { it >= 5.0 }
+                  val total = values.size.toDouble()
+                  val lower = quantile(0.20)
+                  val upper = quantile(0.80)
+                  predictionPanel.text = "LIVE NEXT ROUND ANALYSIS\\nঐতিহাসিক মধ্যবর্তী রেঞ্জ: ${"%.2f".format(java.util.Locale.US, lower)}x – ${"%.2f".format(java.util.Locale.US, upper)}x\\nLow (<2x): ${"%.1f".format(java.util.Locale.US, low * 100.0 / total)}%   Medium (2–4.99x): ${"%.1f".format(java.util.Locale.US, medium * 100.0 / total)}%   High (5x+): ${"%.1f".format(java.util.Locale.US, high * 100.0 / total)}%\\nব্যবহৃত ডেটা: ${values.size} (সর্বশেষ ৫০০টির রেঞ্জ)\\nএটি অতীত ডেটার সারাংশ—পরের ফলাফলের নিশ্চয়তা বা লাইভ গেমের সংকেত নয়।"
+              }
+
+          '''
+          if "private fun refreshPrediction()" not in source:
+              # Add before the final class-closing brace.
+              pos = source.rfind("\\n}")
+              if pos < 0:
+                  raise SystemExit("Could not find MainActivity class end")
+              source = source[:pos] + "\\n" + method + source[pos:]
+
+          # Refresh the panel whenever the screen's existing refresh routine is called.
+          source = re.sub(r"(?m)^(\\s*)refresh\\(\\)\\s*$",
+                          lambda m: m.group(0) + "\\n" + m.group(1) + "refreshPrediction()",
+                          source)
+
+          path.write_text(source, encoding="utf-8")
+          print("Prediction panel and refresh hooks added.")
+          PY
+          grep -n "LIVE NEXT ROUND ANALYSIS\|refreshPrediction" app/src/main/java/com/example/rocketai/MainActivity.kt
+
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
