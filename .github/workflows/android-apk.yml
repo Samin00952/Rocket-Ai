@@ -21,6 +21,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
       - name: Extract Rocket AI ZIP
         run: |
           ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
@@ -30,48 +35,38 @@ jobs:
             exit 1
           fi
 
-          mkdir extracted
+          mkdir -p extracted
           unzip -q "$ZIP" -d extracted
 
-      - name: Find Gradle project
+      - name: Find Android project
         run: |
-          echo "Searching for Gradle files..."
+          SETTINGS=$(find extracted -type f \( \
+            -name settings.gradle \
+            -o -name settings.gradle.kts \
+          \) | head -n 1)
 
-          find extracted -type f \( \
-            -name gradlew -o \
-            -name settings.gradle -o \
-            -name settings.gradle.kts \
-          \) -print
-
-          WRAPPER=$(find extracted -type f -name gradlew | head -n 1)
-
-          if [ -n "$WRAPPER" ]; then
-            PROJECT_DIR=$(dirname "$WRAPPER")
-            echo "BUILD_MODE=wrapper" >> $GITHUB_ENV
-          else
-            SETTINGS=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
-
-            if [ -z "$SETTINGS" ]; then
-              echo "ERROR: Android Gradle project not found"
-              exit 1
-            fi
-
-            PROJECT_DIR=$(dirname "$SETTINGS")
-            echo "BUILD_MODE=system" >> $GITHUB_ENV
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found"
+            exit 1
           fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Selected project: $PROJECT_DIR"
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Build APK
+          if [ -f "$PROJECT_DIR/gradlew" ]; then
+            echo "BUILD_MODE=wrapper" >> "$GITHUB_ENV"
+          else
+            echo "BUILD_MODE=system" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ "$BUILD_MODE" = "wrapper" ]; then
             chmod +x gradlew
             ./gradlew assembleDebug --stacktrace
           else
-            echo "Gradle wrapper missing. Cannot safely select Gradle version."
-            exit 1
+            gradle assembleDebug --stacktrace
           fi
 
       - name: Upload APK
