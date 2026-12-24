@@ -61,6 +61,107 @@ jobs:
             echo "BUILD_MODE=system" >> "$GITHUB_ENV"
           fi
 
+      - name: Patch working floating OCR panel into APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          cat > app/src/main/java/com/example/rocketai/FloatingPanelService.kt <<'EOF'
+          package com.example.rocketai
+
+          import android.app.*
+          import android.content.*
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.view.*
+          import android.widget.*
+
+          class FloatingPanelService : Service() {
+              private lateinit var wm: WindowManager
+              private var panel: View? = null
+              private lateinit var valueView: TextView
+              private val updateAction = "com.example.rocketai.OCR_VALUE"
+              private val receiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      val value = intent?.getDoubleExtra("multiplier", -1.0) ?: -1.0
+                      if (value >= 1.0) valueView.text = "LIVE OCR\\n${String.format(java.util.Locale.US, "%.2fx", value)}\\nরিডিং পর্যবেক্ষণ চলছে"
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  val channel = "rocket_ai_overlay"
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(
+                          NotificationChannel(channel, "Rocket AI panel", NotificationManager.IMPORTANCE_LOW))
+                  }
+                  val notification = if (Build.VERSION.SDK_INT >= 26)
+                      Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_dialog_info)
+                          .setContentTitle("Rocket AI floating panel").setContentText("Live OCR panel is active").build()
+                  else Notification.Builder(this).setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .setContentTitle("Rocket AI panel").build()
+                  startForeground(7, notification)
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  valueView = TextView(this).apply {
+                      text = "ROCKET AI\\nLIVE OCR চালু করো\\nগেমের রিডিং অপেক্ষায়"
+                      textSize = 13f
+                      setTextColor(0xFFFFFFFF.toInt())
+                      setPadding(18, 14, 18, 14)
+                      setBackgroundColor(0xEE101820.toInt())
+                  }
+                  val close = TextView(this).apply {
+                      text = "  ✕ বন্ধ  "
+                      textSize = 11f
+                      setTextColor(0xFFFF7777.toInt())
+                      setPadding(12, 8, 12, 8)
+                      setOnClickListener { stopSelf() }
+                  }
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(0xEE101820.toInt())
+                      addView(close)
+                      addView(valueView)
+                  }
+                  val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+                  val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                      type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.END; x = 12; y = 180 }
+                  box.setOnTouchListener(object : View.OnTouchListener {
+                      var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+                      override fun onTouch(v: View, e: MotionEvent): Boolean {
+                          when (e.action) {
+                              MotionEvent.ACTION_DOWN -> { sx = params.x; sy = params.y; tx = e.rawX; ty = e.rawY; return true }
+                              MotionEvent.ACTION_MOVE -> { params.x = (sx - (e.rawX - tx)).toInt(); params.y = (sy + (e.rawY - ty)).toInt(); wm.updateViewLayout(box, params); return true }
+                          }
+                          return false
+                      }
+                  })
+                  panel = box
+                  wm.addView(box, params)
+                  val filter = IntentFilter(updateAction)
+                  if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
+              }
+
+              override fun onDestroy() {
+                  try { unregisterReceiver(receiver) } catch (_: Exception) {}
+                  panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  panel = null
+                  super.onDestroy()
+              }
+              override fun onBind(intent: Intent?): IBinder? = null
+          }
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/src/main/java/com/example/rocketai/ScreenOcrService.kt')
+          s = p.read_text()
+          old = '                        if (value in 1.0..10000.0) {\\n                            foundMultiplier = true'
+          new = '                        if (value in 1.0..10000.0) {\\n                            sendBroadcast(Intent("com.example.rocketai.OCR_VALUE").setPackage(packageName).putExtra("multiplier", value))\\n                            foundMultiplier = true'
+          if old not in s:
+              raise SystemExit('OCR insertion point not found; refusing to build unchanged source')
+          p.write_text(s.replace(old, new, 1))
+          print('Patched floating panel and live OCR broadcast')
+          PY
+
       - name: Inspect app source for next-round feature
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
