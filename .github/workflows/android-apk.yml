@@ -66,8 +66,15 @@ jobs:
           cat > "$RUNNER_TEMP/jvm17.init.gradle" <<'EOF'
           allprojects {
             tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
-              sourceCompatibility = '17'
-              targetCompatibility = '17'
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+            }
+            afterEvaluate {
+              def androidExt = extensions.findByName('android')
+              if (androidExt != null) {
+                androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+                androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+              }
             }
           }
           EOF
