@@ -155,7 +155,7 @@ jobs:
           p = Path('app/src/main/java/com/example/rocketai/ScreenOcrService.kt')
           s = p.read_text()
           old = 'if (value in 1.0..10000.0) {'
-          new = 'if (value in 1.0..10000.0) {\\n                            sendBroadcast(Intent("com.example.rocketai.OCR_VALUE").setPackage(packageName).putExtra("multiplier", value))'
+          new = 'if (value in 1.0..10000.0) {\n                            sendBroadcast(Intent("com.example.rocketai.OCR_VALUE").setPackage(packageName).putExtra("multiplier", value))'
           if old not in s:
               raise SystemExit('OCR insertion point not found; refusing to build unchanged source')
           p.write_text(s.replace(old, new, 1))
