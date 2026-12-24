@@ -61,6 +61,18 @@ jobs:
             echo "BUILD_MODE=system" >> "$GITHUB_ENV"
           fi
 
+      - name: Inspect app source for next-round feature
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "===== MAIN ACTIVITY ====="
+          sed -n '1,280p' app/src/main/java/com/example/rocketai/MainActivity.kt
+          echo "===== ROUND STORE ====="
+          sed -n '1,280p' app/src/main/java/com/example/rocketai/RoundStore.kt
+          echo "===== APP GRADLE ====="
+          sed -n '1,240p' app/build.gradle.kts
+          echo "===== MANIFEST ====="
+          sed -n '1,200p' app/src/main/AndroidManifest.xml
+
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > "$RUNNER_TEMP/jvm17.init.gradle" <<'EOF'
