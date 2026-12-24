@@ -1,5 +1,4 @@
-
-name: Build Rocket AI APK v2
+name: Build Rocket AI APK v3
 
 on:
   workflow_dispatch:
@@ -42,10 +41,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Install Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build APK and run tests
         run: |
