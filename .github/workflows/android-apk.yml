@@ -79,6 +79,16 @@ jobs:
           }
           EOF
 
+      - name: Inspect Kotlin sources and dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== MainActivity.kt ==="
+          sed -n '1,130p' app/src/main/java/com/example/rocketai/MainActivity.kt
+          echo "=== RoundStore.kt imports ==="
+          sed -n '1,45p' app/src/main/java/com/example/rocketai/RoundStore.kt
+          echo "=== App Gradle files ==="
+          find app -maxdepth 1 -type f \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print -exec sed -n '1,220p' {} \;
+
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
