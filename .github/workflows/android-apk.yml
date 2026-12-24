@@ -105,14 +105,14 @@ jobs:
       - name: Inspect live capture and overlay implementation
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          echo "=== SOURCE FILES ==="
-          find app/src/main -type f | sort
+          echo "=== JAVA FILES ==="
+          find app/src/main/java -type f -name '*.kt' -print
+          echo "=== OCR SERVICE ==="
+          if [ -f app/src/main/java/com/example/rocketai/ScreenOcrService.kt ]; then cat app/src/main/java/com/example/rocketai/ScreenOcrService.kt; fi
+          echo "=== FLOATING SERVICE ==="
+          if [ -f app/src/main/java/com/example/rocketai/FloatingPanelService.kt ]; then cat app/src/main/java/com/example/rocketai/FloatingPanelService.kt; fi
           echo "=== MANIFEST ==="
           cat app/src/main/AndroidManifest.xml
-          for f in $(find app/src/main/java -type f \\( -name '*ScreenOcr*' -o -name '*FloatingPanel*' \\)); do
-            echo "=== $f ==="
-            sed -n '1,320p' "$f"
-          done
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
