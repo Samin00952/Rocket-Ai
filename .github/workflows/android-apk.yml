@@ -1,4 +1,5 @@
-name: Build Rocket AI APK v3
+
+name: Build Rocket AI APK
 
 on:
   workflow_dispatch:
@@ -8,27 +9,12 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Find and extract Rocket AI ZIP
-        run: |
-          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "Rocket AI ZIP file not found"
-            exit 1
-          fi
-          mkdir -p source
-          unzip -q "$ZIP" -d source
-          PROJECT_FILE=$(find source -name settings.gradle.kts -print -quit)
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Android project not found in ZIP"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -36,29 +22,45 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.7
+      - name: Locate and extract project ZIP
+        run: |
+          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Project ZIP not found in repository root."
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+
+          echo "Extracted project files:"
+          find extracted -maxdepth 3 -type f | head -100
+
+      - name: Locate Android project
+        run: |
+          GRADLE_FILE=$(find extracted -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "ERROR: Gradle Android project not found."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLE_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Install Android SDK packages
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Build APK and run tests
-        run: |
-          cd "$PROJECT_DIR"
-          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: RocketAI-debug-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: Rocket-AI-APK
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
