@@ -103,7 +103,7 @@ jobs:
           grep -n 'androidx.sqlite\|sqlcipher' app/build.gradle.kts
 
       - name: Add live historical range panel
-        working-directory: ${ env.PROJECT_DIR }
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
