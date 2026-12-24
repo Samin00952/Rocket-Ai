@@ -59,14 +59,25 @@ jobs:
             echo "BUILD_MODE=system" >> "$GITHUB_ENV"
           fi
 
+      - name: Align Java and Kotlin JVM targets
+        run: |
+          cat > "$RUNNER_TEMP/jvm17.init.gradle" <<'EOF'
+          allprojects {
+            tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+              sourceCompatibility = '17'
+              targetCompatibility = '17'
+            }
+          }
+          EOF
+
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ "$BUILD_MODE" = "wrapper" ]; then
             chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew --init-script "$RUNNER_TEMP/jvm17.init.gradle" assembleDebug --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle --init-script "$RUNNER_TEMP/jvm17.init.gradle" assembleDebug --stacktrace
           fi
 
       - name: Upload APK
