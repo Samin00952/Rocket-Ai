@@ -66,7 +66,7 @@ jobs:
         run: |
           cat > app/src/main/java/com/example/rocketai/FloatingPanelService.kt <<'EOF'
           package com.example.rocketai
-
+          
           import android.app.*
           import android.content.*
           import android.graphics.PixelFormat
@@ -74,21 +74,47 @@ jobs:
           import android.os.IBinder
           import android.view.*
           import android.widget.*
-
+          import org.json.JSONArray
+          import kotlin.math.ceil
+          import kotlin.math.floor
+          
           class FloatingPanelService : Service() {
               private lateinit var wm: WindowManager
               private var panel: View? = null
               private lateinit var valueView: TextView
+              private val prefs by lazy { getSharedPreferences("rocket_prediction", MODE_PRIVATE) }
+              private var lastValue = 0.0
+              private var currentPeak = 0.0
+              private var resetReadings = 0
+              private val history = mutableListOf<Double>()
               private val updateAction = "com.example.rocketai.OCR_VALUE"
+          
               private val receiver = object : BroadcastReceiver() {
                   override fun onReceive(context: Context?, intent: Intent?) {
                       val value = intent?.getDoubleExtra("multiplier", -1.0) ?: -1.0
-                      if (value >= 1.0) valueView.text = "LIVE OCR\\n${String.format(java.util.Locale.US, "%.2fx", value)}\\nরিডিং পর্যবেক্ষণ চলছে"
+                      if (value !in 1.0..10000.0) return
+          
+                      if (value <= 1.02 && currentPeak >= 1.10) {
+                          resetReadings++
+                          if (resetReadings >= 2) {
+                              saveCompletedRound(currentPeak)
+                              currentPeak = 0.0
+                              resetReadings = 0
+                          }
+                      } else if (value > 1.05) {
+                          resetReadings = 0
+                          currentPeak = maxOf(currentPeak, value)
+                      } else {
+                          resetReadings = 0
+                      }
+                      lastValue = value
+                      render(value)
                   }
               }
-
+          
               override fun onCreate() {
                   super.onCreate()
+                  loadHistory()
                   val channel = "rocket_ai_overlay"
                   if (Build.VERSION.SDK_INT >= 26) {
                       getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -96,17 +122,18 @@ jobs:
                   }
                   val notification = if (Build.VERSION.SDK_INT >= 26)
                       Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_dialog_info)
-                          .setContentTitle("Rocket AI floating panel").setContentText("Live OCR panel is active").build()
+                          .setContentTitle("Rocket AI floating panel").setContentText("Next-round statistics active").build()
                   else Notification.Builder(this).setSmallIcon(android.R.drawable.ic_dialog_info)
                       .setContentTitle("Rocket AI panel").build()
                   startForeground(7, notification)
+          
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
                   valueView = TextView(this).apply {
-                      text = "ROCKET AI\\nLIVE OCR চালু করো\\nগেমের রিডিং অপেক্ষায়"
                       textSize = 13f
                       setTextColor(0xFFFFFFFF.toInt())
                       setPadding(18, 14, 18, 14)
                       setBackgroundColor(0xEE101820.toInt())
+                      text = initialText()
                   }
                   val close = TextView(this).apply {
                       text = "  ✕ বন্ধ  "
@@ -138,9 +165,58 @@ jobs:
                   panel = box
                   wm.addView(box, params)
                   val filter = IntentFilter(updateAction)
-                  if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
+                  if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+                  else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
               }
-
+          
+              private fun loadHistory() {
+                  try {
+                      val json = JSONArray(prefs.getString("rounds", "[]") ?: "[]")
+                      for (i in 0 until json.length()) {
+                          val v = json.optDouble(i, 0.0)
+                          if (v >= 1.0 && v <= 10000.0) history.add(v)
+                      }
+                  } catch (_: Exception) { history.clear() }
+              }
+          
+              private fun saveCompletedRound(value: Double) {
+                  if (value < 1.0 || value > 10000.0) return
+                  history.add(value)
+                  while (history.size > 500) history.removeAt(0)
+                  val json = JSONArray()
+                  history.forEach { json.put(it) }
+                  prefs.edit().putString("rounds", json.toString()).apply()
+                  render(lastValue)
+              }
+          
+              private fun percentile(sorted: List<Double>, p: Double): Double {
+                  val index = ((sorted.size - 1) * p).coerceIn(0.0, (sorted.size - 1).toDouble())
+                  val lo = floor(index).toInt()
+                  val hi = ceil(index).toInt()
+                  return sorted[lo] + (sorted[hi] - sorted[lo]) * (index - lo)
+              }
+          
+              private fun initialText(): String {
+                  return "ROCKET AI\nপরবর্তী রাউন্ডের পরিসংখ্যান\nকমপক্ষে ১০টি রাউন্ড সংগ্রহ প্রয়োজন"
+              }
+          
+              private fun render(live: Double) {
+                  if (!::valueView.isInitialized) return
+                  if (history.size < 10) {
+                      valueView.text = "ROCKET AI · NEXT ROUND\nতথ্য সংগ্রহ চলছে: ${history.size}/10 রাউন্ড\nLIVE OCR: ${String.format(java.util.Locale.US, "%.2fx", live)}\nএটি নিশ্চিত পূর্বাভাস নয়"
+                      return
+                  }
+                  val sorted = history.sorted()
+                  val low = percentile(sorted, 0.25)
+                  val high = percentile(sorted, 0.75)
+                  val sample = when {
+                      history.size < 30 -> "নমুনা কম"
+                      history.size < 100 -> "নমুনা মাঝারি"
+                      else -> "নমুনা তুলনামূলক বেশি"
+                  }
+                  valueView.text = "ROCKET AI · NEXT ROUND\nসম্ভাব্য পরিসর: ${String.format(java.util.Locale.US, "%.2f", low)}x – ${String.format(java.util.Locale.US, "%.2f", high)}x\nসম্পন্ন রাউন্ড: ${history.size} · $sample\nLIVE OCR: ${String.format(java.util.Locale.US, "%.2fx", live)}\nঐতিহাসিক ২৫–৭৫ পার্সেন্টাইল; নিশ্চয়তা নয়"
+              }
+          
               override fun onDestroy() {
                   try { unregisterReceiver(receiver) } catch (_: Exception) {}
                   panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -149,6 +225,7 @@ jobs:
               }
               override fun onBind(intent: Intent?): IBinder? = null
           }
+          
           EOF
           python3 - <<'PY'
           from pathlib import Path
