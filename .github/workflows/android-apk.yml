@@ -213,6 +213,51 @@ jobs:
           print('Patched floating panel and live OCR broadcast')
           PY
 
+      - name: Upgrade floating panel controls and app version
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/src/main/java/com/example/rocketai/FloatingPanelService.kt')
+          s = p.read_text()
+          old = '''           private var lastValue=0.0
+           private var currentPeak=0.0'''
+          new = '''           private var lastValue=0.0
+           private var compactMode=false
+           private var currentPeak=0.0'''
+          if old not in s: raise SystemExit('panel state insertion point missing')
+          s = s.replace(old,new,1)
+          old = '''            val close=TextView(this).apply {
+             text="  ✕ বন্ধ  "; textSize=11f; setTextColor(0xFFFF7777.toInt()); setPadding(12,8,12,8)
+             setOnClickListener { stopSelf() }
+            }
+            val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xEE101820.toInt()); addView(close); addView(valueView) }'''
+          new = '''            val close=TextView(this).apply {
+             text="✕ বন্ধ"; textSize=11f; setTextColor(0xFFFF7777.toInt()); setPadding(12,8,12,8)
+             setOnClickListener { stopSelf() }
+            }
+            val sizeToggle=TextView(this).apply {
+             text="▣ ছোট/বড়"; textSize=11f; setTextColor(0xFF7DDBB5.toInt()); setPadding(12,8,12,8)
+             setOnClickListener {
+              compactMode=!compactMode
+              valueView.maxLines=if(compactMode) 3 else 12
+              valueView.textSize=if(compactMode) 11f else 13f
+              text=if(compactMode) "▣ বড়" else "▣ ছোট"
+             }
+            }
+            val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.END; addView(sizeToggle); addView(close) }
+            val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xEE101820.toInt()); addView(header); addView(valueView) }'''
+          if old not in s: raise SystemExit('panel header insertion point missing')
+          s = s.replace(old,new,1)
+          p.write_text(s)
+          g = Path('app/build.gradle.kts')
+          gs = g.read_text()
+          if 'versionCode = 7' in gs: gs = gs.replace('versionCode = 7','versionCode = 8',1)
+          if 'versionName = "0.9.1"' in gs: gs = gs.replace('versionName = "0.9.1"','versionName = "1.0.0"',1)
+          g.write_text(gs)
+          print('Compact/expanded overlay controls and version 1.0.0 applied')
+          PY
+
       - name: Add fixed password entry screen
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
