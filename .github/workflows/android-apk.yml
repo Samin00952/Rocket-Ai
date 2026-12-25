@@ -174,7 +174,8 @@ jobs:
              tested++
             }
             if(tested==0) return "Walk-forward যাচাই: নমুনা অপর্যাপ্ত"
-            return "অতীত interval coverage: §{String.format(java.util.Locale.US,"%.0f",inside*100.0/tested)}% ($tested পরীক্ষা)"
+            val coverage = (inside * 100 / tested).toString()
+            return "অতীত interval coverage: §{coverage} percent ($tested পরীক্ষা)"
            }
            private fun initialText()="ROCKET AI · LIVE\nরাউন্ডের তথ্য সংগ্রহ হচ্ছে\nস্ক্রিন ক্যাপচার অনুমতি চালু করুন"
            private fun render(live:Double) {
