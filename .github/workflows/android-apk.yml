@@ -444,15 +444,17 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
           s = p.read_text()
           s = s.replace('val records = db.all(100)', 'val records = db.all(100000).takeLast(100)')
-          s = s.replace('predictionCard.text = "NEXT ROUND ANALYSIS\\\\nঐতিহাসিক ২৫–৭৫% রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\\\nঐতিহাসিক মধ্যক: ${"%.2f".format(java.util.Locale.US, mid)}x\\\\nনমুনা: ${values.size} (সর্বশেষ ১০০ রাউন্ড)\\\\n$uncertainty\\\\nএটি অতীত ডেটার বর্ণনামূলক সীমা; পরের রাউন্ডের পূর্বাভাস বা জয়ের নিশ্চয়তা নয়।"',
-          '''predictionCard.text = "NEXT ROUND ESTIMATE\\nসম্ভাব্য রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\nসাম্প্রতিক নমুনা: ${values.size} রাউন্ড\\nএটি সাম্প্রতিক রাউন্ডের ২৫–৭৫ পার্সেন্টাইলভিত্তিক আনুমানিক সীমা; পরের ফল নিশ্চিত করে না।"''')
-          if 'takeLast(100)' not in s: raise SystemExit('Failed to switch to latest 100 rounds')
-          if 'সম্ভাব্য রেঞ্জ:' not in s: raise SystemExit('Failed to update estimate label')
+          pattern = r'^\s*predictionCard\.text = "NEXT ROUND ANALYSIS.*$'
+          replacement = '                  predictionCard.text = "NEXT ROUND ESTIMATE\\\\nসম্ভাব্য রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\\\nসাম্প্রতিক নমুনা: ${values.size} রাউন্ড\\\\nসাম্প্রতিক ডেটার ২৫–৭৫ পার্সেন্টাইলভিত্তিক আনুমানিক সীমা; পরের ফল নিশ্চিত নয়।"'
+          s, n = re.subn(pattern, lambda _: replacement, s, count=1, flags=re.M)
+          if n != 1: raise SystemExit(f'Expected one prediction text line, found {n}')
+          if 'val records = db.all(100000).takeLast(100)' not in s: raise SystemExit('Latest 100 rounds selection missing')
           p.write_text(s)
-          print('Next-round range now uses latest 100 rounds and is the primary displayed result')
+          print('Updated prediction range card to latest 100 rounds')
           PY
 
       - name: Align Java and Kotlin JVM targets
