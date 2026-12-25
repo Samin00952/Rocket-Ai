@@ -401,39 +401,32 @@ jobs:
               if ui_anchor not in s: raise SystemExit('Analysis button insertion point not found')
               s = s.replace(ui_anchor, ui_block, 1)
           status_line = '        status.text = "ডেটা সংগ্রহ: ${db.count()} / 10,000 রাউন্ড"'
-          if 'updatePredictionCard()' not in s:
-              if status_line not in s: raise SystemExit('Refresh status line not found')
+          status_line = '        status.text = "ডেটা সংগ্রহ: ${db.count()} / 10,000 রাউন্ড"'
+          if status_line in s and '        updatePredictionCard()' not in s:
               s = s.replace(status_line, status_line + '\n        updatePredictionCard()', 1)
-              method = '''
+          method = '''
               private fun updatePredictionCard() {
                   if (!::predictionCard.isInitialized || !::db.isInitialized) return
-                  val records = db.all(100)
-                  val values = records.map { it.multiplier }.filter { it.isFinite() && it >= 1.0 }.sorted()
+                  val values = db.all(100000).takeLast(100).map { it.multiplier }.filter { it.isFinite() && it >= 1.0 }.sorted()
                   if (values.size < 30) {
-                      predictionCard.text = "NEXT ROUND ANALYSIS\\nএখনো পর্যাপ্ত নমুনা নেই। অন্তত ৩০টি বৈধ রাউন্ড সংগ্রহ করো।\\nসংগৃহীত নমুনা: ${values.size}/৩০\\nএটি নিশ্চিত ভবিষ্যদ্বাণী নয়।"
+                      predictionCard.text = "NEXT ROUND ANALYSIS\\nপর্যাপ্ত নমুনা নেই: ${values.size}/৩০\\nঅন্তত ৩০টি বৈধ রাউন্ড সংগ্রহ করো।"
                       return
                   }
-                  fun q(p: Double): Double {
+                  fun quantile(p: Double): Double {
                       val pos = (values.size - 1) * p
                       val lo = kotlin.math.floor(pos).toInt()
                       val hi = kotlin.math.ceil(pos).toInt()
                       return values[lo] + (values[hi] - values[lo]) * (pos - lo)
                   }
-                  val low = q(0.25)
-                  val mid = q(0.50)
-                  val high = q(0.75)
-                  val lowText = String.format(java.util.Locale.US, "%.2f", low)
-                  val highText = String.format(java.util.Locale.US, "%.2f", high)
+                  val low = quantile(0.25)
+                  val mid = quantile(0.50)
+                  val high = quantile(0.75)
                   val spread = high - low
-                  val uncertainty = when {
-                      spread >= mid * 2.0 -> "অনিশ্চয়তা: বেশি"
-                      spread >= mid -> "অনিশ্চয়তা: মাঝারি"
-                      else -> "অনিশ্চয়তা: তুলনামূলক কম (তবুও ফল নিশ্চিত নয়)"
-                  }
-                  predictionCard.text = "NEXT ROUND ANALYSIS\\nঐতিহাসিক ২৫–৭৫% রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\nঐতিহাসিক মধ্যক: ${"%.2f".format(java.util.Locale.US, mid)}x\\nনমুনা: ${values.size} (সর্বশেষ ১০০ রাউন্ড)\\n$uncertainty\\nএটি অতীত ডেটার বর্ণনামূলক সীমা; পরের রাউন্ডের পূর্বাভাস বা জয়ের নিশ্চয়তা নয়।"
+                  val uncertainty = if (spread >= mid) "অনিশ্চয়তা: বেশি" else "অনিশ্চয়তা: পরিমিত"
+                  predictionCard.text = "NEXT ROUND ESTIMATE\\nঐতিহাসিক রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\nমধ্যক: ${"%.2f".format(java.util.Locale.US, mid)}x\\nনমুনা: ${values.size} (সর্বশেষ ১০০ রাউন্ড)\\n$uncertainty\\nএটি অতীত ডেটার পরিসংখ্যান, পরের রাউন্ডের নিশ্চিত পূর্বাভাস নয়।"
               }
-
           '''
+          if 'private fun updatePredictionCard()' not in s:
               val = '    private fun showPinSetupDialog() {'
               if val not in s: raise SystemExit('Method insertion point not found')
               s = s.replace(val, method + val, 1)
