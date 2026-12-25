@@ -175,14 +175,14 @@ jobs:
             }
             if(tested==0) return "Walk-forward যাচাই: নমুনা অপর্যাপ্ত"
             val coverage = (inside * 100 / tested).toString()
-            return "অতীত interval coverage: §{coverage} percent ($tested পরীক্ষা)"
+            return "অতীত interval coverage: ${coverage} percent ($tested পরীক্ষা)"
            }
            private fun initialText()="ROCKET AI · LIVE\nরাউন্ডের তথ্য সংগ্রহ হচ্ছে\nস্ক্রিন ক্যাপচার অনুমতি চালু করুন"
            private fun render(live:Double) {
             if(!::valueView.isInitialized) return
             val n=history.size
             if(n<10) {
-             valueView.text="ROCKET AI · LIVE\nসংগৃহীত রাউন্ড: $n/10\nLIVE OCR: §{String.format(java.util.Locale.US,"%.2fx",live)}\nএখনো পর্যাপ্ত তথ্য নেই"
+             valueView.text="ROCKET AI · LIVE\nসংগৃহীত রাউন্ড: $n/10\nLIVE OCR: ${String.format(java.util.Locale.US,"%.2fx",live)}\nএখনো পর্যাপ্ত তথ্য নেই"
              return
             }
             val sample=history.takeLast(100); val sorted=sample.sorted()
@@ -191,7 +191,7 @@ jobs:
             val over2=sample.count{it>=2.0}*100.0/sample.size
             val over5=sample.count{it>=5.0}*100.0/sample.size
             val quality=when { n<30->"নমুনা খুব কম"; n<100->"নমুনা সীমিত"; else->"সর্বশেষ ১০০ রাউন্ড" }
-            valueView.text="ROCKET AI · LIVE\nঐতিহাসিক ২৫–৭৫% সীমা: §{String.format(java.util.Locale.US,"%.2f",low)}x–§{String.format(java.util.Locale.US,"%.2f",high)}x\nমধ্যক: §{String.format(java.util.Locale.US,"%.2f",median)}x\nনমুনা: §{sample.size} · মোট: $n · $quality\n১.৫x-এর নিচে: §{String.format(java.util.Locale.US,"%.0f",under15)}% | ২x+: §{String.format(java.util.Locale.US,"%.0f",over2)}% | ৫x+: §{String.format(java.util.Locale.US,"%.0f",over5)}%\n§{backtestCoverage()}\nLIVE OCR: §{String.format(java.util.Locale.US,"%.2fx",live)}\nঅতীতের পরিসংখ্যান; পরের রাউন্ডের নিশ্চয়তা নয়"
+            valueView.text="ROCKET AI · LIVE\nঐতিহাসিক ২৫–৭৫% সীমা: ${String.format(java.util.Locale.US,"%.2f",low)}x–${String.format(java.util.Locale.US,"%.2f",high)}x\nমধ্যক: ${String.format(java.util.Locale.US,"%.2f",median)}x\nনমুনা: ${sample.size} · মোট: $n · $quality\n১.৫x-এর নিচে: ${String.format(java.util.Locale.US,"%.0f",under15)}% | ২x+: ${String.format(java.util.Locale.US,"%.0f",over2)}% | ৫x+: ${String.format(java.util.Locale.US,"%.0f",over5)}%\n${backtestCoverage()}\nLIVE OCR: ${String.format(java.util.Locale.US,"%.2fx",live)}\nঅতীতের পরিসংখ্যান; পরের রাউন্ডের নিশ্চয়তা নয়"
            }
            override fun onDestroy() {
             try{unregisterReceiver(receiver)}catch(_:Exception){}
@@ -298,7 +298,7 @@ jobs:
           EOF
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
-ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
+          ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
           from pathlib import Path
           p = Path('app/src/main/AndroidManifest.xml')
           tree = ET.parse(p)
