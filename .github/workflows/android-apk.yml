@@ -212,6 +212,122 @@ jobs:
           print('Patched floating panel and live OCR broadcast')
           PY
 
+      - name: Add fixed password entry screen
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p app/src/main/java/com/example/rocketai
+          cat > app/src/main/java/com/example/rocketai/PasswordGateActivity.kt <<'EOF'
+          package com.example.rocketai
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.text.InputType
+
+          class PasswordGateActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.statusBarColor = Color.rgb(8, 11, 16)
+                  window.navigationBarColor = Color.rgb(8, 11, 16)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(28, 32, 28, 32)
+                      setBackgroundColor(Color.rgb(8, 11, 16))
+                  }
+                  val title = TextView(this).apply {
+                      text = "ROCKET AI"
+                      textSize = 27f
+                      setTextColor(Color.WHITE)
+                      typeface = Typeface.DEFAULT_BOLD
+                      gravity = Gravity.CENTER
+                  }
+                  val subtitle = TextView(this).apply {
+                      text = "পাসওয়ার্ড দিয়ে প্রবেশ করুন"
+                      textSize = 15f
+                      setTextColor(Color.LTGRAY)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 12, 0, 24)
+                  }
+                  val password = EditText(this).apply {
+                      hint = "Password"
+                      setSingleLine(true)
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.GRAY)
+                      setPadding(18, 14, 18, 14)
+                      setBackgroundColor(Color.rgb(29, 35, 45))
+                  }
+                  val error = TextView(this).apply {
+                      text = ""
+                      textSize = 13f
+                      setTextColor(Color.rgb(255, 105, 105))
+                      setPadding(4, 10, 4, 8)
+                  }
+                  val enter = Button(this).apply {
+                      text = "প্রবেশ করুন"
+                      isAllCaps = false
+                      setOnClickListener {
+                          if (password.text.toString() == "samin") {
+                              startActivity(Intent(this@PasswordGateActivity, MainActivity::class.java))
+                              finish()
+                          } else {
+                              error.text = "ভুল পাসওয়ার্ড। আবার চেষ্টা করুন।"
+                              password.text.clear()
+                          }
+                      }
+                  }
+                  root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  root.addView(subtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  root.addView(password, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  root.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  root.addView(enter, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  setContentView(root)
+              }
+          }
+          EOF
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path('app/src/main/AndroidManifest.xml')
+          tree = ET.parse(p)
+          root = tree.getroot()
+          android = '{http://schemas.android.com/apk/res/android}'
+          app = root.find('application')
+          if app is None:
+              raise SystemExit('AndroidManifest application element missing')
+          for activity in app.findall('activity'):
+              for intent in list(activity.findall('intent-filter')):
+                  actions = [x.get(android + 'name') for x in intent.findall('action')]
+                  cats = [x.get(android + 'name') for x in intent.findall('category')]
+                  if 'android.intent.action.MAIN' in actions and 'android.intent.category.LAUNCHER' in cats:
+                      activity.remove(intent)
+          gate = None
+          for activity in app.findall('activity'):
+              if activity.get(android + 'name') == '.PasswordGateActivity':
+                  gate = activity
+                  break
+          if gate is None:
+              gate = ET.SubElement(app, 'activity')
+              gate.set(android + 'name', '.PasswordGateActivity')
+          gate.set(android + 'exported', 'true')
+          filt = ET.SubElement(gate, 'intent-filter')
+          ET.SubElement(filt, 'action').set(android + 'name', 'android.intent.action.MAIN')
+          ET.SubElement(filt, 'category').set(android + 'name', 'android.intent.category.LAUNCHER')
+          ET.indent(tree, space='    ')
+          tree.write(p, encoding='utf-8', xml_declaration=True)
+          print('Password gate installed as the launcher activity')
+          PY
+
       - name: Inspect app source for next-round feature
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
