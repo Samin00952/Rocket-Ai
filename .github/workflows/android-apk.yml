@@ -434,23 +434,15 @@ jobs:
           print('Added visible next-round historical interval card')
           PY
 
-      - name: Refine next-round range display
+      - name: Verify next-round estimate implementation
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          p = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
-          s = p.read_text()
-          s = s.replace('val records = db.all(100)', 'val records = db.all(100000).takeLast(100)')
-          pattern = r'^\s*predictionCard\.text = "NEXT ROUND ANALYSIS.*$'
-          replacement = '                  predictionCard.text = "NEXT ROUND ESTIMATE\\nসম্ভাব্য রেঞ্জ: ${low}x – ${high}x\\nসাম্প্রতিক নমুনা: ${values.size} রাউন্ড\\nসাম্প্রতিক ডেটার ২৫–৭৫ পার্সেন্টাইলভিত্তিক আনুমানিক সীমা; পরের ফল নিশ্চিত নয়."'
-          s, n = re.subn(pattern, lambda _: replacement, s, count=1, flags=re.M)
-          if n != 1: raise SystemExit(f'Expected one prediction text line, found {n}')
-          if 'val records = db.all(100000).takeLast(100)' not in s: raise SystemExit('Latest 100 rounds selection missing')
-          p.write_text(s)
-          print('Updated prediction range card to latest 100 rounds')
-          PY
+          MAIN="app/src/main/java/com/example/rocketai/MainActivity.kt"
+          grep -q 'private fun updatePredictionCard()' "$MAIN"
+          grep -q 'db.all(100000).takeLast(100)' "$MAIN"
+          grep -q 'val low = quantile(0.25)' "$MAIN"
+          grep -q 'val high = quantile(0.75)' "$MAIN"
+          echo "Next-round historical range calculation verified; keeping low/high in method scope."
 
       - name: Align Java and Kotlin JVM targets
         run: |
