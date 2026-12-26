@@ -143,8 +143,8 @@ jobs:
           main = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
           m = main.read_text()
           if 'private lateinit var nextAnalysisCard: TextView' not in m:
-              m = m.replace('    private lateinit var status: TextView\\n',
-                            '    private lateinit var status: TextView\\n    private lateinit var nextAnalysisCard: TextView\\n    private val liveHandler = android.os.Handler(android.os.Looper.getMainLooper())\\n    private val liveRefresh = object : Runnable { override fun run() { if (unlocked && ::nextAnalysisCard.isInitialized) { refresh(); liveHandler.postDelayed(this, 1200L) } } }\\n', 1)
+              m = m.replace('    private lateinit var status: TextView\n',
+                            '    private lateinit var status: TextView\n    private lateinit var nextAnalysisCard: TextView\n    private val liveHandler = android.os.Handler(android.os.Looper.getMainLooper())\n    private val liveRefresh = object : Runnable { override fun run() { if (unlocked && ::nextAnalysisCard.isInitialized) { refresh(); liveHandler.postDelayed(this, 1200L) } } }\n', 1)
           anchor = '        page.addView(button("Sequence + সময় + Walk-forward Analysis") { showAdvancedStats() })'
           card = '''
                   page.addView(label("NEXT ROUND ANALYSIS", 20, 0xFF00D084.toInt(), true))
@@ -159,7 +159,7 @@ jobs:
           '''
           if 'page.addView(nextAnalysisCard)' not in m:
               if anchor not in m: raise SystemExit('Main UI analysis insertion point missing')
-              m = m.replace(anchor, anchor + '\\n' + card, 1)
+              m = m.replace(anchor, anchor + '\n' + card, 1)
           if 'NextRoundAnalysis.format(db.all(200))' not in m:
               old_refresh = '''        status.text = "ডেটা সংগ্রহ: ${db.count()} / 10,000 রাউন্ড"
               list.removeAllViews()'''
@@ -170,15 +170,15 @@ jobs:
               m = m.replace(old_refresh,new_refresh,1)
           if 'liveHandler.post(liveRefresh)' not in m:
               m = m.replace('        if (shouldPromptUnlock && !unlocked) showUnlockDialog()',
-                            '        if (shouldPromptUnlock && !unlocked) showUnlockDialog()\\n        if (unlocked) { liveHandler.removeCallbacks(liveRefresh); liveHandler.post(liveRefresh) }',1)
-              m = m.replace('    override fun onStop() {\\n        super.onStop()',
-                            '    override fun onStop() {\\n        liveHandler.removeCallbacks(liveRefresh)\\n        super.onStop()',1)
+                            '        if (shouldPromptUnlock && !unlocked) showUnlockDialog()\n        if (unlocked) { liveHandler.removeCallbacks(liveRefresh); liveHandler.post(liveRefresh) }',1)
+              m = m.replace('    override fun onStop() {\n        super.onStop()',
+                            '    override fun onStop() {\n        liveHandler.removeCallbacks(liveRefresh)\n        super.onStop()',1)
           main.write_text(m)
 
           gradle = Path('app/build.gradle.kts')
           gs = gradle.read_text()
           if 'kotlinOptions.jvmTarget = "1.8"' not in gs:
-              gs += '\\n// Keep Kotlin bytecode compatible with the Java 8 target used by this project.\\ntasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {\\n    kotlinOptions.jvmTarget = "1.8"\\n}\\n'
+              gs += '\n// Keep Kotlin bytecode compatible with the Java 8 target used by this project.\ntasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {\n    kotlinOptions.jvmTarget = "1.8"\n}\n'
           gradle.write_text(gs)
 
 
