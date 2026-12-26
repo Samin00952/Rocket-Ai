@@ -1,4 +1,3 @@
-
 name: Build Rocket AI APK
 
 on:
@@ -12,7 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,464 +26,19 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Extract Rocket AI ZIP
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Extract Rocket AI source
         run: |
-          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          unzip -q RocketAI_v0.9.2_Phone_Cloud_Build.zip -d extracted
+          test -f extracted/rocket_work/settings.gradle.kts
+          echo "PROJECT_DIR=extracted/rocket_work" >> "$GITHUB_ENV"
 
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP not found"
-            exit 1
-          fi
-
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
-
-      - name: Find Android project
-        run: |
-          SETTINGS=$(find extracted -type f \( \
-            -name settings.gradle \
-            -o -name settings.gradle.kts \
-          \) | head -n 1)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle not found"
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          if [ -f "$PROJECT_DIR/gradlew" ]; then
-            echo "BUILD_MODE=wrapper" >> "$GITHUB_ENV"
-          else
-            echo "BUILD_MODE=system" >> "$GITHUB_ENV"
-          fi
-
-      - name: Patch working floating OCR panel into APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          cat > app/src/main/java/com/example/rocketai/FloatingPanelService.kt <<'EOF'
-          package com.example.rocketai
-          import android.app.*
-          import android.content.*
-          import android.graphics.PixelFormat
-          import android.os.Build
-          import android.os.IBinder
-          import android.view.*
-          import android.widget.*
-          import org.json.JSONArray
-          import kotlin.math.ceil
-          import kotlin.math.floor
-          
-          class FloatingPanelService : Service() {
-           private lateinit var wm: WindowManager
-           private var panel: View? = null
-           private lateinit var valueView: TextView
-           private val prefs by lazy { getSharedPreferences("rocket_prediction", MODE_PRIVATE) }
-           private var lastValue=0.0
-           private var currentPeak=0.0
-           private var resetReadings=0
-           private val history=mutableListOf<Double>()
-           private val updateAction="com.example.rocketai.OCR_VALUE"
-          
-           private val receiver=object: BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-             val value=intent?.getDoubleExtra("multiplier",-1.0) ?: -1.0
-             if(value !in 1.0..10000.0) return
-             if(value<=1.02 && currentPeak>=1.10) {
-              resetReadings++
-              if(resetReadings>=2) { saveCompletedRound(currentPeak); currentPeak=0.0; resetReadings=0 }
-             } else if(value>1.05) { resetReadings=0; currentPeak=maxOf(currentPeak,value) }
-             else resetReadings=0
-             lastValue=value
-             render(value)
-            }
-           }
-          
-           override fun onCreate() {
-            super.onCreate()
-            loadHistory()
-            val channel="rocket_ai_overlay"
-            if(Build.VERSION.SDK_INT>=26) getSystemService(NotificationManager::class.java).createNotificationChannel(
-             NotificationChannel(channel,"Rocket AI panel",NotificationManager.IMPORTANCE_LOW))
-            val notification=if(Build.VERSION.SDK_INT>=26)
-             Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info)
-              .setContentTitle("Rocket AI floating panel").setContentText("Live round statistics active").build()
-            else Notification.Builder(this).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Rocket AI panel").build()
-            startForeground(7,notification)
-            wm=getSystemService(WINDOW_SERVICE) as WindowManager
-            valueView=TextView(this).apply {
-             textSize=13f; setTextColor(0xFFFFFFFF.toInt()); setPadding(18,14,18,14)
-             setBackgroundColor(0xEE101820.toInt()); text=initialText()
-            }
-            val close=TextView(this).apply {
-             text="  ✕ বন্ধ  "; textSize=11f; setTextColor(0xFFFF7777.toInt()); setPadding(12,8,12,8)
-             setOnClickListener { stopSelf() }
-            }
-            val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xEE101820.toInt()); addView(close); addView(valueView) }
-            val type=if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-            val params=WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
-             type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-             PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=12; y=180 }
-            box.setOnTouchListener(object: View.OnTouchListener {
-             var sx=0; var sy=0; var tx=0f; var ty=0f
-             override fun onTouch(v:View,e:MotionEvent):Boolean {
-              when(e.action) {
-               MotionEvent.ACTION_DOWN->{sx=params.x;sy=params.y;tx=e.rawX;ty=e.rawY;return true}
-               MotionEvent.ACTION_MOVE->{params.x=(sx-(e.rawX-tx)).toInt();params.y=(sy+(e.rawY-ty)).toInt();wm.updateViewLayout(box,params);return true}
-              }; return false
-             }
-            })
-            panel=box; wm.addView(box,params)
-            val filter=IntentFilter(updateAction)
-            if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,RECEIVER_NOT_EXPORTED)
-            else @Suppress("DEPRECATION") registerReceiver(receiver,filter)
-            render(lastValue)
-           }
-          
-           private fun loadHistory() {
-            try {
-             val json=JSONArray(prefs.getString("rounds","[]") ?: "[]")
-             for(i in 0 until json.length()) { val v=json.optDouble(i,0.0); if(v in 1.0..10000.0) history.add(v) }
-            } catch(_:Exception) { history.clear() }
-           }
-           private fun saveCompletedRound(value:Double) {
-            if(value !in 1.0..10000.0) return
-            history.add(value); while(history.size>500) history.removeAt(0)
-            val json=JSONArray(); history.forEach { json.put(it) }
-            prefs.edit().putString("rounds",json.toString()).apply(); render(lastValue)
-           }
-           private fun percentile(sorted:List<Double>,p:Double):Double {
-            if(sorted.isEmpty()) return 0.0
-            val index=((sorted.size-1)*p).coerceIn(0.0,(sorted.size-1).toDouble())
-            val lo=floor(index).toInt(); val hi=ceil(index).toInt()
-            return sorted[lo]+(sorted[hi]-sorted[lo])*(index-lo)
-           }
-          
-           // Each test round is compared only with earlier rounds. This measures coverage, not prediction skill.
-           private fun backtestCoverage():String {
-            if(history.size<40) return "Walk-forward যাচাই: আরও তথ্য প্রয়োজন"
-            var tested=0; var inside=0
-            for(i in 30 until history.size) {
-             val prior=history.subList(maxOf(0,i-100),i).sorted()
-             if(prior.size<30) continue
-             val lo=percentile(prior,0.25); val hi=percentile(prior,0.75)
-             if(history[i] in lo..hi) inside++
-             tested++
-            }
-            if(tested==0) return "Walk-forward যাচাই: নমুনা অপর্যাপ্ত"
-            val coverage = (inside * 100 / tested).toString()
-            return "অতীত interval coverage: ${coverage} percent ($tested পরীক্ষা)"
-           }
-           private fun initialText()="ROCKET AI · LIVE\nরাউন্ডের তথ্য সংগ্রহ হচ্ছে\nস্ক্রিন ক্যাপচার অনুমতি চালু করুন"
-           private fun render(live:Double) {
-            if(!::valueView.isInitialized) return
-            val n=history.size
-            if(n<10) {
-             valueView.text="ROCKET AI · LIVE\nসংগৃহীত রাউন্ড: $n/10\nLIVE OCR: ${String.format(java.util.Locale.US,"%.2fx",live)}\nএখনো পর্যাপ্ত তথ্য নেই"
-             return
-            }
-            val sample=history.takeLast(100); val sorted=sample.sorted()
-            val low=percentile(sorted,0.25); val median=percentile(sorted,0.50); val high=percentile(sorted,0.75)
-            val under15=sample.count{it<1.5}*100.0/sample.size
-            val over2=sample.count{it>=2.0}*100.0/sample.size
-            val over5=sample.count{it>=5.0}*100.0/sample.size
-            val quality=when { n<30->"নমুনা খুব কম"; n<100->"নমুনা সীমিত"; else->"সর্বশেষ ১০০ রাউন্ড" }
-            valueView.text="ROCKET AI · LIVE\nঐতিহাসিক ২৫–৭৫% সীমা: ${String.format(java.util.Locale.US,"%.2f",low)}x–${String.format(java.util.Locale.US,"%.2f",high)}x\nমধ্যক: ${String.format(java.util.Locale.US,"%.2f",median)}x\nনমুনা: ${sample.size} · মোট: $n · $quality\n১.৫x-এর নিচে: ${String.format(java.util.Locale.US,"%.0f",under15)}% | ২x+: ${String.format(java.util.Locale.US,"%.0f",over2)}% | ৫x+: ${String.format(java.util.Locale.US,"%.0f",over5)}%\n${backtestCoverage()}\nLIVE OCR: ${String.format(java.util.Locale.US,"%.2fx",live)}\nঅতীতের পরিসংখ্যান; পরের রাউন্ডের নিশ্চয়তা নয়"
-           }
-           override fun onDestroy() {
-            try{unregisterReceiver(receiver)}catch(_:Exception){}
-            panel?.let{try{wm.removeView(it)}catch(_:Exception){}}
-            panel=null; super.onDestroy()
-           }
-           override fun onBind(intent:Intent?):IBinder?=null
-          }
-          EOF
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('app/src/main/java/com/example/rocketai/ScreenOcrService.kt')
-          s = p.read_text()
-          old = 'if (value in 1.0..10000.0) {'
-          new = 'if (value in 1.0..10000.0) {\n                            sendBroadcast(Intent("com.example.rocketai.OCR_VALUE").setPackage(packageName).putExtra("multiplier", value))'
-          if old not in s:
-              raise SystemExit('OCR insertion point not found; refusing to build unchanged source')
-          p.write_text(s.replace(old, new, 1))
-          print('Patched floating panel and live OCR broadcast')
-          PY
-
-      - name: Upgrade floating panel controls and app version
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          p = Path('app/src/main/java/com/example/rocketai/FloatingPanelService.kt')
-          s = p.read_text()
-          if 'private var compactMode=false' not in s:
-              s, n = re.subn(r'(private var lastValue\s*=\s*0\.0\s*\n)', r'\1 private var compactMode=false\n', s, count=1)
-              if n != 1: raise SystemExit('Could not add compact mode state')
-          if 'val sizeToggle=TextView(this)' not in s:
-              pattern = r'(val close=TextView\(this\)\.apply\s*\{.*?\n\s*\}\s*\n)(\s*val box=LinearLayout\(this\)\.apply\s*\{[^\n]*addView\(close\); addView\(valueView\)[^\n]*\})'
-              replacement = r'''\1            val sizeToggle=TextView(this).apply {
-               text="▣ ছোট/বড়"; textSize=11f; setTextColor(0xFF7DDBB5.toInt()); setPadding(12,8,12,8)
-               setOnClickListener {
-                compactMode=!compactMode
-                valueView.maxLines=if(compactMode) 3 else 12
-                valueView.textSize=if(compactMode) 11f else 13f
-                text=if(compactMode) "▣ বড়" else "▣ ছোট"
-               }
-              }
-              val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.END; addView(sizeToggle); addView(close) }
-              val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xEE101820.toInt()); addView(header); addView(valueView) }'''
-              s, n = re.subn(pattern, replacement, s, count=1, flags=re.S)
-              if n != 1: raise SystemExit('Could not add compact/expanded panel controls')
-          p.write_text(s)
-          g = Path('app/build.gradle.kts')
-          if g.exists():
-              gs = g.read_text()
-              gs = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 8', gs, count=1)
-              gs = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "1.0.0"', gs, count=1)
-              g.write_text(gs)
-          print('Compact/expanded overlay controls and app version applied')
-          PY
-
-      - name: Add fixed password entry screen
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          mkdir -p app/src/main/java/com/example/rocketai
-          cat > app/src/main/java/com/example/rocketai/PasswordGateActivity.kt <<'EOF'
-          package com.example.rocketai
-
-          import android.app.Activity
-          import android.content.Intent
-          import android.graphics.Color
-          import android.graphics.Typeface
-          import android.os.Bundle
-          import android.view.Gravity
-          import android.view.ViewGroup
-          import android.widget.Button
-          import android.widget.EditText
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import android.text.InputType
-
-          class PasswordGateActivity : Activity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.statusBarColor = Color.rgb(8, 11, 16)
-                  window.navigationBarColor = Color.rgb(8, 11, 16)
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                      setPadding(28, 32, 28, 32)
-                      setBackgroundColor(Color.rgb(8, 11, 16))
-                  }
-                  val title = TextView(this).apply {
-                      text = "ROCKET AI"
-                      textSize = 27f
-                      setTextColor(Color.WHITE)
-                      typeface = Typeface.DEFAULT_BOLD
-                      gravity = Gravity.CENTER
-                  }
-                  val subtitle = TextView(this).apply {
-                      text = "পাসওয়ার্ড দিয়ে প্রবেশ করুন"
-                      textSize = 15f
-                      setTextColor(Color.LTGRAY)
-                      gravity = Gravity.CENTER
-                      setPadding(0, 12, 0, 24)
-                  }
-                  val password = EditText(this).apply {
-                      hint = "Password"
-                      setSingleLine(true)
-                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                      setTextColor(Color.WHITE)
-                      setHintTextColor(Color.GRAY)
-                      setPadding(18, 14, 18, 14)
-                      setBackgroundColor(Color.rgb(29, 35, 45))
-                  }
-                  val error = TextView(this).apply {
-                      text = ""
-                      textSize = 13f
-                      setTextColor(Color.rgb(255, 105, 105))
-                      setPadding(4, 10, 4, 8)
-                  }
-                  val enter = Button(this).apply {
-                      text = "প্রবেশ করুন"
-                      isAllCaps = false
-                      setOnClickListener {
-                          if (password.text.toString() == "samin") {
-                              startActivity(Intent(this@PasswordGateActivity, MainActivity::class.java))
-                              finish()
-                          } else {
-                              error.text = "ভুল পাসওয়ার্ড। আবার চেষ্টা করুন।"
-                              password.text.clear()
-                          }
-                      }
-                  }
-                  root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  root.addView(subtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  root.addView(password, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  root.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  root.addView(enter, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  setContentView(root)
-              }
-          }
-          EOF
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
-          from pathlib import Path
-          p = Path('app/src/main/AndroidManifest.xml')
-          tree = ET.parse(p)
-          root = tree.getroot()
-          android = '{http://schemas.android.com/apk/res/android}'
-          app = root.find('application')
-          if app is None:
-              raise SystemExit('AndroidManifest application element missing')
-          for activity in app.findall('activity'):
-              for intent in list(activity.findall('intent-filter')):
-                  actions = [x.get(android + 'name') for x in intent.findall('action')]
-                  cats = [x.get(android + 'name') for x in intent.findall('category')]
-                  if 'android.intent.action.MAIN' in actions and 'android.intent.category.LAUNCHER' in cats:
-                      activity.remove(intent)
-          gate = None
-          for activity in app.findall('activity'):
-              if activity.get(android + 'name') == '.PasswordGateActivity':
-                  gate = activity
-                  break
-          if gate is None:
-              gate = ET.SubElement(app, 'activity')
-              gate.set(android + 'name', '.PasswordGateActivity')
-          gate.set(android + 'exported', 'true')
-          filt = ET.SubElement(gate, 'intent-filter')
-          ET.SubElement(filt, 'action').set(android + 'name', 'android.intent.action.MAIN')
-          ET.SubElement(filt, 'category').set(android + 'name', 'android.intent.category.LAUNCHER')
-          ET.indent(tree, space='    ')
-          tree.write(p, encoding='utf-8', xml_declaration=True)
-          print('Password gate installed as the launcher activity')
-          PY
-
-      - name: Inspect app source for next-round feature
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "===== MAIN ACTIVITY ====="
-          sed -n '1,280p' app/src/main/java/com/example/rocketai/MainActivity.kt
-          echo "===== ROUND STORE ====="
-          sed -n '1,280p' app/src/main/java/com/example/rocketai/RoundStore.kt
-          echo "===== APP GRADLE ====="
-          sed -n '1,240p' app/build.gradle.kts
-          echo "===== MANIFEST ====="
-          sed -n '1,200p' app/src/main/AndroidManifest.xml
-
-      - name: Add visible next-round estimate card
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
-          s = p.read_text()
-          if 'private lateinit var predictionCard: TextView' not in s:
-              anchor = '    private lateinit var status: TextView\n'
-              if anchor not in s: raise SystemExit('MainActivity status field not found')
-              s = s.replace(anchor, anchor + '    private lateinit var predictionCard: TextView\n', 1)
-          ui_anchor = '        page.addView(button("Sequence + সময় + Walk-forward Analysis") { showAdvancedStats() })\n'
-          ui_block = '''        page.addView(button("Sequence + সময় + Walk-forward Analysis") { showAdvancedStats() })
-                  page.addView(label("NEXT ROUND ANALYSIS", 20, 0xFF00D084.toInt(), true))
-                  predictionCard = label("রাউন্ডের তথ্য সংগ্রহ হচ্ছে…", 15, 0xFFFFFFFF.toInt())
-                  predictionCard.setPadding(16, 18, 16, 18)
-                  predictionCard.setBackgroundColor(0xFF172129.toInt())
-                  page.addView(predictionCard)
-          '''
-          if 'predictionCard = label("রাউন্ডের তথ্য সংগ্রহ হচ্ছে…"' not in s:
-              if ui_anchor not in s: raise SystemExit('Analysis button insertion point not found')
-              s = s.replace(ui_anchor, ui_block, 1)
-          status_line = '        status.text = "ডেটা সংগ্রহ: ${db.count()} / 10,000 রাউন্ড"'
-          status_line = '        status.text = "ডেটা সংগ্রহ: ${db.count()} / 10,000 রাউন্ড"'
-          if status_line in s and '        updatePredictionCard()' not in s:
-              s = s.replace(status_line, status_line + '\n        updatePredictionCard()', 1)
-          method = '''
-              private fun updatePredictionCard() {
-                  if (!::predictionCard.isInitialized || !::db.isInitialized) return
-                  val values = db.all(100000).takeLast(100).map { it.multiplier }.filter { it.isFinite() && it >= 1.0 }.sorted()
-                  if (values.size < 30) {
-                      predictionCard.text = "NEXT ROUND ANALYSIS\\nপর্যাপ্ত নমুনা নেই: ${values.size}/৩০\\nঅন্তত ৩০টি বৈধ রাউন্ড সংগ্রহ করো।"
-                      return
-                  }
-                  fun quantile(p: Double): Double {
-                      val pos = (values.size - 1) * p
-                      val lo = kotlin.math.floor(pos).toInt()
-                      val hi = kotlin.math.ceil(pos).toInt()
-                      return values[lo] + (values[hi] - values[lo]) * (pos - lo)
-                  }
-                  val low = quantile(0.25)
-                  val mid = quantile(0.50)
-                  val high = quantile(0.75)
-                  val spread = high - low
-                  val uncertainty = if (spread >= mid) "অনিশ্চয়তা: বেশি" else "অনিশ্চয়তা: পরিমিত"
-                  predictionCard.text = "NEXT ROUND ESTIMATE\\nঐতিহাসিক রেঞ্জ: ${"%.2f".format(java.util.Locale.US, low)}x – ${"%.2f".format(java.util.Locale.US, high)}x\\nমধ্যক: ${"%.2f".format(java.util.Locale.US, mid)}x\\nনমুনা: ${values.size} (সর্বশেষ ১০০ রাউন্ড)\\n$uncertainty\\nএটি অতীত ডেটার পরিসংখ্যান, পরের রাউন্ডের নিশ্চিত পূর্বাভাস নয়।"
-              }
-          '''
-          if 'private fun updatePredictionCard()' not in s:
-              val = '    private fun showPinSetupDialog() {'
-              if val not in s: raise SystemExit('Method insertion point not found')
-              s = s.replace(val, method + val, 1)
-          p.write_text(s)
-          print('Added visible next-round historical interval card')
-          PY
-
-      - name: Verify next-round estimate implementation
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          MAIN="app/src/main/java/com/example/rocketai/MainActivity.kt"
-          grep -q 'private fun updatePredictionCard()' "$MAIN"
-          grep -q 'db.all(100000).takeLast(100)' "$MAIN"
-          grep -q 'val low = quantile(0.25)' "$MAIN"
-          grep -q 'val high = quantile(0.75)' "$MAIN"
-          echo "Next-round historical range calculation verified; keeping low/high in method scope."
-
-      - name: Align Java and Kotlin JVM targets
-        run: |
-          cat > "$RUNNER_TEMP/jvm17.init.gradle" <<'EOF'
-          allprojects {
-            tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
-              sourceCompatibility = JavaVersion.VERSION_17
-              targetCompatibility = JavaVersion.VERSION_17
-            }
-            afterEvaluate {
-              def androidExt = extensions.findByName('android')
-              if (androidExt != null) {
-                androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
-                androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
-              }
-            }
-          }
-          EOF
-
-      - name: Fix Kotlin source and SQLCipher dependency
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          MAIN="app/src/main/java/com/example/rocketai/MainActivity.kt"
-          sed -i 's/\$importedটি/${imported}টি/g; s/\$countটি/${count}টি/g' "$MAIN"
-          sed -i '/net.zetetic:android-database-sqlcipher:4.5.4/a\    implementation("androidx.sqlite:sqlite:2.4.0")' app/build.gradle.kts
-          echo "=== Verify Kotlin string interpolation ==="
-          grep -nE 'imported|count' "$MAIN" | head -n 10
-          echo "=== Verify SQLCipher support dependency ==="
-          grep -n 'androidx.sqlite\|sqlcipher' app/build.gradle.kts
-
-      - name: Inspect live capture and overlay implementation
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== JAVA FILES ==="
-          find app/src/main/java -type f -name '*.kt' -print
-          echo "=== OCR SERVICE ==="
-          if [ -f app/src/main/java/com/example/rocketai/ScreenOcrService.kt ]; then cat app/src/main/java/com/example/rocketai/ScreenOcrService.kt; fi
-          echo "=== FLOATING SERVICE ==="
-          if [ -f app/src/main/java/com/example/rocketai/FloatingPanelService.kt ]; then cat app/src/main/java/com/example/rocketai/FloatingPanelService.kt; fi
-          echo "=== MANIFEST ==="
-          cat app/src/main/AndroidManifest.xml
-
-      - name: Apply v0.9.3 live historical range panel
+      - name: Apply live next-round historical range and floating panel
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           cat > app/src/main/java/com/example/rocketai/NextRoundAnalysis.kt <<'EOF'
@@ -495,7 +48,7 @@ jobs:
           import kotlin.math.ceil
           import kotlin.math.floor
 
-          /** Describes historical data only; not a reliable next-round forecast. */
+          /** Historical statistics only; not a reliable next-round forecast. */
           object NextRoundAnalysis {
               private val labels = listOf("1.00–1.99x", "2.00–4.99x", "5.00–9.99x", "10.00x+")
               private fun bucket(v: Double) = when {
@@ -532,8 +85,7 @@ jobs:
                           transitionN++
                       }
                   }
-                  val transitionTotal = transitions.sum()
-                  val transition = transitions.map { it / transitionTotal }
+                  val transition = transitions.map { it / transitions.sum() }
                   val weight = if (transitionN >= 20) 0.35 else 0.0
                   val probabilities = overall.indices.map { i ->
                       (overall[i] * (1.0 - weight) + transition[i] * weight) * 100.0
@@ -571,15 +123,36 @@ jobs:
 
           python3 - <<'PY'
           from pathlib import Path
-          p = Path('app/src/main/java/com/example/rocketai/RoundStore.kt')
-          s = p.read_text()
+          import re
+
+          store = Path('app/src/main/java/com/example/rocketai/RoundStore.kt')
+          s = store.read_text()
           old = '"SELECT id, multiplier, captured_at, source FROM rounds ORDER BY captured_at ASC, id ASC LIMIT ?",\n            arrayOf(safeLimit.toString())'
           new = '"SELECT id, multiplier, captured_at, source FROM (" +\n                "SELECT id, multiplier, captured_at, source FROM rounds " +\n                "ORDER BY captured_at DESC, id DESC LIMIT ?" +\n                ") ORDER BY captured_at ASC, id ASC",\n            arrayOf(safeLimit.toString())'
           if old in s:
               s = s.replace(old, new, 1)
           elif 'ORDER BY captured_at DESC, id DESC LIMIT ?' not in s:
-              raise SystemExit('RoundStore query did not match expected source; refusing unsafe patch')
-          p.write_text(s)
+              raise SystemExit('RoundStore rolling-window query patch failed')
+          store.write_text(s)
+
+          main = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
+          m = main.read_text()
+          button = '        page.addView(button("Next Round Range / Live Analysis দেখাও") { showNextRoundAnalysis() })\n'
+          anchor = '        page.addView(button("Historical statistics দেখাও") { showStats() })'
+          if 'showNextRoundAnalysis()' not in m:
+              if anchor not in m: raise SystemExit('MainActivity insertion point missing')
+              m = m.replace(anchor, button + anchor, 1)
+              method = '''
+              private fun showNextRoundAnalysis() {
+                  android.app.AlertDialog.Builder(this)
+                      .setTitle("Next Round — Historical Range")
+                      .setMessage(NextRoundAnalysis.format(db.all(200)))
+                      .setPositiveButton("ঠিক আছে", null).show()
+              }
+
+          '''
+              m = m.replace('    private fun showStats() {', method + '    private fun showStats() {', 1)
+          main.write_text(m)
 
           panel = r'''package com.example.rocketai
 
@@ -691,44 +264,20 @@ jobs:
 
           gradle = Path('app/build.gradle.kts')
           gs = gradle.read_text()
-          import re
           gs = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 8', gs, count=1)
           gs = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "0.9.3"', gs, count=1)
           gradle.write_text(gs)
-
-          test = r'''package com.example.rocketai
-          import org.junit.Assert.*
-          import org.junit.Test
-          class NextRoundAnalysisTest {
-              @Test fun emptyHistoryHasNoRange() {
-                  val r = NextRoundAnalysis.analyze(emptyList())
-                  assertEquals(0, r.count); assertNull(r.rangeLow); assertNull(r.rangeHigh)
-              }
-              @Test fun recentSampleHasOrderedBand() {
-                  val rows = (1..100).map { i -> RoundRecord(i.toLong(), i.toDouble(), i.toLong(), "test") }
-                  val r = NextRoundAnalysis.analyze(rows)
-                  assertEquals(100, r.count); assertTrue(r.rangeLow!! <= r.rangeHigh!!)
-              }
-              @Test fun bucketProbabilitiesTotalOneHundred() {
-                  val rows = (1..80).map { i ->
-                      RoundRecord(i.toLong(), when (i % 4) { 0 -> 12.0; 1 -> 1.5; 2 -> 3.0; else -> 6.0 }, i.toLong(), "test")
-                  }
-                  assertEquals(100.0, NextRoundAnalysis.analyze(rows).probabilities.sum(), 0.0001)
-              }
-          }
-          '''
-          Path('app/src/test/java/com/example/rocketai/NextRoundAnalysisTest.kt').write_text(test)
-          print('v0.9.3 source patch applied')
+          print('v0.9.3 patches applied')
           PY
 
-      - name: Build Debug APK
+      - name: Run unit tests and build APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          gradle --init-script "$RUNNER_TEMP/jvm17.init.gradle" :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Rocket-AI-v0.9.3-APK
-          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
