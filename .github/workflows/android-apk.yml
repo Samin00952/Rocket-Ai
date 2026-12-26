@@ -732,20 +732,3 @@ jobs:
           name: Rocket-AI-v0.9.3-APK
           path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          if [ "$BUILD_MODE" = "wrapper" ]; then
-            chmod +x gradlew
-            ./gradlew --init-script "$RUNNER_TEMP/jvm17.init.gradle" assembleDebug --stacktrace
-          else
-            gradle --init-script "$RUNNER_TEMP/jvm17.init.gradle" assembleDebug --stacktrace
-          fi
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Rocket-AI-APK
-          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
