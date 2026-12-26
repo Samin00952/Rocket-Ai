@@ -32,6 +32,17 @@ jobs:
           test -f extracted/rocket_work/settings.gradle.kts
           echo "PROJECT_DIR=extracted/rocket_work" >> "$GITHUB_ENV"
 
+      - name: Upload source files for live refresh diagnosis
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rocket-AI-source-diagnostics
+          path: |
+            extracted/rocket_work/app/src/main/java/com/example/rocketai/MainActivity.kt
+            extracted/rocket_work/app/src/main/java/com/example/rocketai/ScreenOcrService.kt
+            extracted/rocket_work/app/src/main/java/com/example/rocketai/RoundStore.kt
+            extracted/rocket_work/app/src/main/java/com/example/rocketai/NextRoundAnalysis.kt
+          if-no-files-found: warn
+
       - name: Apply live next-round historical range and floating panel
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
