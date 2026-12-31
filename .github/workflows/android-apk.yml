@@ -38,7 +38,7 @@ jobs:
           unzip -q RocketAI_v1.17_GitHub_APK_Build_Ready_Source.zip
           test -f RocketAI_v1.17/settings.gradle.kts
           # Compatibility fix: this source uses the older Android Gradle DSL accessor.
-          sed -i '/^    targetSdkVersion = 35$/d; s/^        targetSdkVersion = 35$/        targetSdk = 35/' RocketAI_v1.17/app/build.gradle.kts
+          sed -i '0,/^[[:space:]]*targetSdk = 35$/ { /^[[:space:]]*targetSdk = 35$/d; }' RocketAI_v1.17/app/build.gradle.kts
 
       - name: Run unit tests
         working-directory: RocketAI_v1.17
