@@ -1,9 +1,7 @@
-name: Build Rocket AI APK
+name: Build Rocket AI v1.17 APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -21,303 +19,35 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.7
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Extract Rocket AI source
+      - name: Verify and extract v1.17 source
         run: |
-          unzip -q RocketAI_v0.9.2_Phone_Cloud_Build.zip -d extracted
-          test -f extracted/rocket_work/settings.gradle.kts
-          echo "PROJECT_DIR=extracted/rocket_work" >> "$GITHUB_ENV"
+          test -f RocketAI_v1.17_GitHub_APK_Build_Ready_Source.zip
+          unzip -q RocketAI_v1.17_GitHub_APK_Build_Ready_Source.zip
+          test -f RocketAI_v1.17/settings.gradle.kts
 
-      - name: Upload source files for live refresh diagnosis
-        uses: actions/upload-artifact@v4
-        with:
-          name: Rocket-AI-source-diagnostics
-          path: |
-            extracted/rocket_work/app/src/main/java/com/example/rocketai/MainActivity.kt
-            extracted/rocket_work/app/src/main/java/com/example/rocketai/ScreenOcrService.kt
-            extracted/rocket_work/app/src/main/java/com/example/rocketai/RoundStore.kt
-            extracted/rocket_work/app/src/main/java/com/example/rocketai/NextRoundAnalysis.kt
-          if-no-files-found: warn
+      - name: Run unit tests
+        working-directory: RocketAI_v1.17
+        run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Apply live next-round historical range and floating panel
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          cat > app/src/main/java/com/example/rocketai/NextRoundAnalysis.kt <<'EOF'
-          package com.example.rocketai
-
-          import java.util.Locale
-          import kotlin.math.ceil
-          import kotlin.math.floor
-
-          /** Historical statistics only; not a reliable next-round forecast. */
-          object NextRoundAnalysis {
-              private val labels = listOf("1.00–1.99x", "2.00–4.99x", "5.00–9.99x", "10.00x+")
-              private fun bucket(v: Double) = when {
-                  v < 2.0 -> 0
-                  v < 5.0 -> 1
-                  v < 10.0 -> 2
-                  else -> 3
-              }
-              data class Result(
-                  val count: Int, val rangeLow: Double?, val rangeHigh: Double?,
-                  val probabilities: List<Double>, val dataLevel: String, val previousClass: String?
-              )
-              fun analyze(records: List<RoundRecord>): Result {
-                  val sorted = records.sortedWith(compareBy<RoundRecord> { it.capturedAt }.thenBy { it.id })
-                  val recent = sorted.takeLast(200)
-                  if (recent.isEmpty()) return Result(0, null, null, listOf(0.0, 0.0, 0.0, 0.0), "ডেটা নেই", null)
-                  val values = recent.map { it.multiplier }.sorted()
-                  fun quantile(q: Double): Double {
-                      val index = ceil(q * (values.size - 1)).toInt().coerceIn(0, values.lastIndex)
-                      return values[index]
-                  }
-                  val low = floor(quantile(0.10) * 100.0) / 100.0
-                  val high = ceil(quantile(0.90) * 100.0) / 100.0
-                  val counts = DoubleArray(4) { 1.0 }
-                  recent.forEach { counts[bucket(it.multiplier)]++ }
-                  val total = counts.sum()
-                  val overall = counts.map { it / total }
-                  val lastClass = bucket(sorted.last().multiplier)
-                  val transitions = DoubleArray(4) { 1.0 }
-                  var transitionN = 0
-                  for (i in 1 until recent.size) {
-                      if (bucket(recent[i - 1].multiplier) == lastClass) {
-                          transitions[bucket(recent[i].multiplier)]++
-                          transitionN++
-                      }
-                  }
-                  val transition = transitions.map { it / transitions.sum() }
-                  val weight = if (transitionN >= 20) 0.35 else 0.0
-                  val probabilities = overall.indices.map { i ->
-                      (overall[i] * (1.0 - weight) + transition[i] * weight) * 100.0
-                  }
-                  val level = when {
-                      recent.size < 30 -> "অপর্যাপ্ত নমুনা (<৩০)"
-                      recent.size < 100 -> "সীমিত নমুনা (৩০–৯৯)"
-                      else -> "বড় ঐতিহাসিক নমুনা (১০০+)"
-                  }
-                  return Result(recent.size, low, high, probabilities, level, labels[lastClass])
-              }
-              fun format(records: List<RoundRecord>): String {
-                  val r = analyze(records)
-                  if (r.count == 0) return "NEXT ROUND ANALYSIS\nডেটা সংগ্রহ হচ্ছে…\nপ্রথমে রাউন্ড যোগ/OCR চালু করুন।"
-                  val range = if (r.count < 30) "আরও ডেটা প্রয়োজন (৩০+ রাউন্ড)" else
-                      String.format(Locale.US, "%.2fx – %.2fx", r.rangeLow, r.rangeHigh)
-                  val classes = labels.indices.joinToString("\n") { i ->
-                      labels[i] + " : " + String.format(Locale.US, "%.1f%%", r.probabilities[i])
-                  }
-                  val reliability = when {
-                      r.count < 30 -> "বিশ্বাসযোগ্যতা: কম — নমুনা খুব ছোট"
-                      r.count < 100 -> "বিশ্বাসযোগ্যতা: সীমিত — কেবল ঐতিহাসিক বণ্টন"
-                      else -> "নমুনা তুলনামূলক বড় — তবুও ভবিষ্যৎ নিশ্চিত নয়"
-                  }
-                  return "NEXT ROUND ANALYSIS • LIVE HISTORY\n" +
-                      "শেষ " + r.count + " রাউন্ডের ১০–৯০% ঐতিহাসিক ব্যান্ড: " + range + "\n\n" +
-                      "শ্রেণিভিত্তিক ঐতিহাসিক হার:\n" + classes + "\n\n" +
-                      "সর্বশেষ রাউন্ডের শ্রেণি: " + (r.previousClass ?: "—") + "\n" +
-                      reliability + "\nডেটা: " + r.dataLevel +
-                      "\nলাইভ আপডেট: নতুন রাউন্ড সংরক্ষণ হলে (প্রতি ১.২ সেকেন্ডে রিফ্রেশ)\n\n" +
-                      "⚠ অতীতের পরিসংখ্যান; পরবর্তী রাউন্ডের নির্ভরযোগ্য পূর্বাভাস বা জেতার সংকেত নয়।"
-              }
-          }
-          EOF
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          store = Path('app/src/main/java/com/example/rocketai/RoundStore.kt')
-          s = store.read_text()
-          old = '"SELECT id, multiplier, captured_at, source FROM rounds ORDER BY captured_at ASC, id ASC LIMIT ?",\n            arrayOf(safeLimit.toString())'
-          new = '"SELECT id, multiplier, captured_at, source FROM (" +\n                "SELECT id, multiplier, captured_at, source FROM rounds " +\n                "ORDER BY captured_at DESC, id DESC LIMIT ?" +\n                ") ORDER BY captured_at ASC, id ASC",\n            arrayOf(safeLimit.toString())'
-          if old in s:
-              s = s.replace(old, new, 1)
-          elif 'ORDER BY captured_at DESC, id DESC LIMIT ?' not in s:
-              raise SystemExit('RoundStore rolling-window query patch failed')
-          store.write_text(s)
-
-          main = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
-          m = main.read_text()
-          if 'private lateinit var nextAnalysisCard: TextView' not in m:
-              m = m.replace('    private lateinit var status: TextView\n',
-                            '    private lateinit var status: TextView\n    private lateinit var nextAnalysisCard: TextView\n    private val liveHandler = android.os.Handler(android.os.Looper.getMainLooper())\n    private val liveRefresh = object : Runnable { override fun run() { if (unlocked && ::nextAnalysisCard.isInitialized) { refresh(); liveHandler.postDelayed(this, 1200L) } } }\n', 1)
-          anchor = '        page.addView(button("Sequence + সময় + Walk-forward Analysis") { showAdvancedStats() })'
-          card = '''
-                  page.addView(label("NEXT ROUND ANALYSIS", 20, 0xFF00D084.toInt(), true))
-                  nextAnalysisCard = TextView(this).apply {
-                      text = "লাইভ হিসাব লোড হচ্ছে…"
-                      textSize = 15f
-                      setTextColor(0xFFEAF2F8.toInt())
-                      setPadding(14, 14, 14, 14)
-                      setBackgroundColor(0xFF17232D.toInt())
-                  }
-                  page.addView(nextAnalysisCard)
-          '''
-          if 'page.addView(nextAnalysisCard)' not in m:
-              if anchor not in m: raise SystemExit('Main UI analysis insertion point missing')
-              m = m.replace(anchor, anchor + '\n' + card, 1)
-          lines = m.splitlines()
-          refresh_idx = next((i for i, line in enumerate(lines) if 'status.text' in line and 'db.count()' in line), None)
-          if refresh_idx is None:
-              raise SystemExit('Could not locate MainActivity data-count refresh line')
-          if not any('NextRoundAnalysis.format(db.all(200))' in line for line in lines):
-              indent = lines[refresh_idx][:len(lines[refresh_idx]) - len(lines[refresh_idx].lstrip())]
-              lines.insert(refresh_idx + 1, indent + 'if (::nextAnalysisCard.isInitialized) nextAnalysisCard.text = NextRoundAnalysis.format(db.all(200))')
-          m = '\n'.join(lines) + '\n'
-          if 'liveHandler.post(liveRefresh)' not in m:
-              m = m.replace('        if (shouldPromptUnlock && !unlocked) showUnlockDialog()',
-                            '        if (shouldPromptUnlock && !unlocked) showUnlockDialog()\n        if (unlocked) { liveHandler.removeCallbacks(liveRefresh); liveHandler.post(liveRefresh) }',1)
-              m = m.replace('    override fun onStop() {\n        super.onStop()',
-                            '    override fun onStop() {\n        liveHandler.removeCallbacks(liveRefresh)\n        super.onStop()',1)
-          main.write_text(m)
-
-          gradle = Path('app/build.gradle.kts')
-          gs = gradle.read_text()
-          if 'kotlinOptions.jvmTarget = "1.8"' not in gs:
-              gs += '\n// Keep Kotlin bytecode compatible with the Java 8 target used by this project.\ntasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {\n    kotlinOptions.jvmTarget = "1.8"\n}\n'
-          gradle.write_text(gs)
-
-
-          panel = r'''package com.example.rocketai
-
-          import android.app.*
-          import android.content.Intent
-          import android.graphics.PixelFormat
-          import android.os.Build
-          import android.os.Handler
-          import android.os.HandlerThread
-          import android.os.IBinder
-          import android.view.*
-          import android.widget.TextView
-
-          class FloatingPanelService : Service() {
-              private lateinit var windowManager: WindowManager
-              private lateinit var store: RoundStore
-              private var panel: TextView? = null
-              private var worker: HandlerThread? = null
-              private var handler: Handler? = null
-              private val refreshTask = object : Runnable {
-                  override fun run() {
-                      val view = panel ?: return
-                      try {
-                          val recent = store.all(200)
-                          val total = store.count()
-                          view.text = "ROCKET AI • LIVE HISTORY\nসংরক্ষিত রাউন্ড: " + total + "\n" +
-                              NextRoundAnalysis.format(recent)
-                      } catch (_: Exception) {
-                          view.text = "ROCKET AI\nডেটা পড়া যাচ্ছে না — অ্যাপ খুলে আবার চেষ্টা করুন।"
-                      }
-                      handler?.postDelayed(this, 1200L)
-                  }
-              }
-              override fun onCreate() {
-                  super.onCreate()
-                  startForeground(7, notification())
-                  windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-                  store = RoundStore(this)
-                  worker = HandlerThread("RocketAI-Overlay-Refresh").also { it.start() }
-                  handler = Handler(worker!!.looper)
-                  val text = TextView(this).apply {
-                      text = "ROCKET AI\nলাইভ হিসাব লোড হচ্ছে…"
-                      textSize = 11.5f
-                      setTextColor(0xFFFFFFFF.toInt())
-                      setPadding(18, 14, 18, 14)
-                      setBackgroundColor(0xF0182028.toInt())
-                      maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
-                  }
-                  val type = if (Build.VERSION.SDK_INT >= 26)
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-                  val params = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                      type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                      PixelFormat.TRANSLUCENT
-                  ).apply { gravity = Gravity.TOP or Gravity.END; x = 12; y = 150 }
-                  text.setOnTouchListener(object : View.OnTouchListener {
-                      var startX = 0; var startY = 0; var touchX = 0f; var touchY = 0f
-                      override fun onTouch(v: View, e: MotionEvent): Boolean {
-                          when (e.action) {
-                              MotionEvent.ACTION_DOWN -> {
-                                  startX = params.x; startY = params.y; touchX = e.rawX; touchY = e.rawY
-                                  return true
-                              }
-                              MotionEvent.ACTION_MOVE -> {
-                                  params.x = (startX - (e.rawX - touchX).toInt()).coerceAtLeast(0)
-                                  params.y = (startY + (e.rawY - touchY).toInt()).coerceAtLeast(0)
-                                  try { windowManager.updateViewLayout(text, params) } catch (_: Exception) {}
-                                  return true
-                              }
-                          }
-                          return true
-                      }
-                  })
-                  panel = text
-                  windowManager.addView(text, params)
-                  handler?.post(refreshTask)
-              }
-              private fun notification(): Notification {
-                  val channel = "rocket_ai_overlay"
-                  if (Build.VERSION.SDK_INT >= 26) {
-                      val manager = getSystemService(NotificationManager::class.java)
-                      manager.createNotificationChannel(NotificationChannel(channel, "Floating panel", NotificationManager.IMPORTANCE_LOW))
-                  }
-                  val stop = PendingIntent.getService(this, 71,
-                      Intent(this, FloatingPanelService::class.java).setAction("STOP_OVERLAY"),
-                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                  val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else Notification.Builder(this)
-                  return builder.setContentTitle("Rocket AI floating analysis")
-                      .setContentText("সাম্প্রতিক রাউন্ডের ঐতিহাসিক পরিসংখ্যান দেখাচ্ছে")
-                      .setSmallIcon(android.R.drawable.ic_dialog_info)
-                      .addAction(Notification.Action.Builder(null, "বন্ধ", stop).build()).build()
-              }
-              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-                  if (intent?.action == "STOP_OVERLAY") stopSelf()
-                  return START_STICKY
-              }
-              override fun onDestroy() {
-                  handler?.removeCallbacksAndMessages(null)
-                  panel?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
-                  panel = null
-                  worker?.quitSafely()
-                  try { store.close() } catch (_: Exception) {}
-                  super.onDestroy()
-              }
-              override fun onBind(intent: Intent?): IBinder? = null
-          }
-          '''
-          Path('app/src/main/java/com/example/rocketai/FloatingPanelService.kt').write_text(panel)
-
-          gradle = Path('app/build.gradle.kts')
-          gs = gradle.read_text()
-          gs = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 8', gs, count=1)
-          gs = re.sub(r'versionName\s*=\s*"[^"]+"', 'versionName = "0.9.3"', gs, count=1)
-          gradle.write_text(gs)
-          # Final compile fixes: normalize accidental Bengali suffixes in identifiers.
-          main = Path('app/src/main/java/com/example/rocketai/MainActivity.kt')
-          m = main.read_text().replace('importedট', 'imported').replace('countট', 'count')
-          main.write_text(m)
-
-          # SQLCipher 4.x references AndroidX SQLite support interfaces.
-          gradle = Path('app/build.gradle.kts')
-          gs = gradle.read_text()
-          if 'androidx.sqlite:sqlite' not in gs:
-              gs += '\ndependencies { implementation("androidx.sqlite:sqlite:2.4.0") }\n'
-          gradle.write_text(gs)
-
-          print('v0.9.3 patches applied')
-          PY
-
-      - name: Run unit tests and build APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Build debug APK
+        working-directory: RocketAI_v1.17
+        run: gradle :app:assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Rocket-AI-v0.9.3-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: RocketAI-v1.17-debug-apk
+          path: RocketAI_v1.17/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
