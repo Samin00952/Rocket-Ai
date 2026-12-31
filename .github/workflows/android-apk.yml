@@ -39,6 +39,15 @@ jobs:
           test -f RocketAI_v1.17/settings.gradle.kts
           # Compatibility fix: this source uses the older Android Gradle DSL accessor.
           sed -i '0,/^[[:space:]]*targetSdk = 35$/ { /^[[:space:]]*targetSdk = 35$/d; }' RocketAI_v1.17/app/build.gradle.kts
+          cat >> RocketAI_v1.17/app/build.gradle.kts <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          EOF
 
       - name: Run unit tests
         working-directory: RocketAI_v1.17
