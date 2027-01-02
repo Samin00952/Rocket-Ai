@@ -1,6 +1,8 @@
-name: Build Rocket AI v1.17 APK
+name: Build Rocket AI v1.17 Interim APK
 
 on:
+  push:
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +41,8 @@ jobs:
           test -f RocketAI_v1.17/settings.gradle.kts
           # Compatibility fix: this source uses the older Android Gradle DSL accessor.
           sed -i '0,/^[[:space:]]*targetSdk = 35$/ { /^[[:space:]]*targetSdk = 35$/d; }' RocketAI_v1.17/app/build.gradle.kts
+          # Fix the Kotlin typo reported by the last compile.
+          sed -i 's/countট/count/g' RocketAI_v1.17/app/src/main/java/com/example/rocketai/MainActivity.kt
           cat >> RocketAI_v1.17/app/build.gradle.kts <<'EOF'
 
           android {
@@ -60,7 +64,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: RocketAI-v1.17-debug-apk
+          name: RocketAI-v1.17-interim-debug-apk
           path: RocketAI_v1.17/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
